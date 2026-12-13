@@ -15,7 +15,6 @@ import { readRouteCacheEntry } from "next/dist/client/components/segment-cache/c
 
 interface CloudinaryUploadResult {
   public_id: string;
-  secure_url: string;
   [key: string]: any;
 }
 
