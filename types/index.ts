@@ -1,5 +1,5 @@
 export interface Video{
-    id:String
+    id:string
     title:string
     description:string
     publicId:string
