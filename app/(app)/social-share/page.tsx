@@ -45,7 +45,7 @@ export default function SocialShare() {
       if (!response.ok) throw new Error("Failed to upload image");
 
       const data = await response.json();
-      setUploadedImage(data.publicId);
+      setUploadedImage(data.public_id);
     } catch (error) {
       console.log(error);
       alert("Failed to upload image");

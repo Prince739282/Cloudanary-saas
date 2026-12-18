@@ -1,13 +1,8 @@
-import { NextRequest,NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { v2 as cloudinary } from "cloudinary";
-import { auth } from "@clerk/nextjs";
-import { error } from "console";
-import { unauthorized } from "next/navigation";
-import { rejects } from "assert";
-import { readRouteCacheEntry } from "next/dist/client/components/segment-cache/cache";
+import { auth } from "@clerk/nextjs/server";
 import { PrismaClient } from "../../generated/prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { title } from "process";
 
 const adapter = new PrismaPg({
   connectionString: process.env.DATABASE_URL!,
@@ -15,83 +10,97 @@ const adapter = new PrismaPg({
 
 const prisma = new PrismaClient({ adapter });
 
-
-// Configuration
-  cloudinary.config({
-    cloud_name: process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME,
-    api_key: process.env.CLOUDINARY_API_KEY,
-    api_secret: process.env.API_SECRET , // Click 'View API Keys' above to copy your API secret
-  });
+// Cloudinary Configuration
+cloudinary.config({
+  cloud_name: process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME,
+  api_key: process.env.CLOUDINARY_API_KEY,
+  api_secret: process.env.API_SECRET,
+});
 
 interface CloudinaryUploadResult {
   public_id: string;
-  bytes:number;
+  bytes: number;
   duration?: number;
   [key: string]: any;
 }
 
 export async function POST(request: NextRequest) {
-  const { userId } = auth;
-  if (!userId) {
-    return NextResponse.json({ error: unauthorized }, { status: 401 });
-  }
-
   try {
+    // Check authentication
+    const { userId } = await auth();
+
+    if (!userId) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    // Check Cloudinary environment variables
     if (
       !process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME ||
       !process.env.CLOUDINARY_API_KEY ||
       !process.env.API_SECRET
     ) {
       return NextResponse.json(
-        { error: "Cloudinary essentials not found" },
+        { error: "Cloudinary credentials not found" },
         { status: 500 },
       );
     }
 
-    const formData= await request.formData();
+    // Get form data
+    const formData = await request.formData();
+
     const file = formData.get("file") as File | null;
     const title = formData.get("title") as string;
     const description = formData.get("description") as string;
-    const originalSize= formData.get("originalSize") as string;
+    const originalSize = formData.get("originalSize") as string;
 
-    if(!file ){
-        return NextResponse.json({error:"file not found"},{status:400});
+    if (!file) {
+      return NextResponse.json({ error: "File not found" }, { status: 400 });
     }
+
+    // Convert file into buffer
     const bytes = await file.arrayBuffer();
-    const buffer= Buffer.from(bytes);
+    const buffer = Buffer.from(bytes);
+
+    // Upload video to Cloudinary
     const result = await new Promise<CloudinaryUploadResult>(
-        (resolve,reject)=>{
-            const uploadStream = cloudinary.uploader.upload_stream(
-              {
-                resource_type: "video",
-                folder: "video-uploads",
-                transformation: [{ quality: "auto", fetch_format: "mp4" }],
-              },
-              (error, result) => {
-                if (error) reject(error);
-                else resolve(result as CloudinaryUploadResult);
-              },
-            );
-            uploadStream.end(buffer);
-        }
-    )
+      (resolve, reject) => {
+        const uploadStream = cloudinary.uploader.upload_stream(
+          {
+            resource_type: "video",
+            folder: "video-uploads",
+            transformation: [{ quality: "auto", fetch_format: "mp4" }],
+          },
+          (error, result) => {
+            if (error) {
+              reject(error);
+            } else if (result) {
+              resolve(result as CloudinaryUploadResult);
+            } else {
+              reject(new Error("Cloudinary upload failed"));
+            }
+          },
+        );
+
+        uploadStream.end(buffer);
+      },
+    );
+
+    // Save video details in database
     const video = await prisma.video.create({
-      data:{
+      data: {
         title,
         description,
-        publicId:result.public_id,
-        originalSize:originalSize,
-        compressedSize:String(result.bytes),
-        duration: result.duration || 0
+        publicId: result.public_id,
+        originalSize,
+        compressedSize: String(result.bytes),
+        duration: result.duration || 0,
+      },
+    });
 
-      }
-    })
     return NextResponse.json(video);
-
   } catch (error) {
-    console.log("video upload failed",error);
-    return NextResponse.json({error:"upload video failed"},{status:500});
-  } finally {
-    await prisma.$disconnect;
+    console.log("Video upload failed:", error);
+
+    return NextResponse.json({ error: "Video upload failed" }, { status: 500 });
   }
 }
